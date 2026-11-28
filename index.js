@@ -334,12 +334,13 @@ module.exports = class CachePolicy {
 
     /**
      * @param {{headers: Record<string, string>, synchronous: boolean}|undefined} revalidation - Revalidation information, if any.
-     * @returns {{response: {headers: Record<string, string>}, revalidation: {headers: Record<string, string>, synchronous: boolean}|undefined}} An object with a cached response headers and revalidation info.
+     * @returns {{response: HttpResponse, revalidation: {headers: Record<string, string>, synchronous: boolean}|undefined}} An object with a cached response headers and revalidation info.
      */
     _evaluateRequestHitResult(revalidation) {
         return {
             response: {
                 headers: this.responseHeaders(),
+                status: this._status,
             },
             revalidation,
         };
@@ -387,15 +388,29 @@ module.exports = class CachePolicy {
      * }
      * ```
      * @param {HttpRequest} req - new incoming HTTP request
-     * @returns {{response: {headers: Record<string, string>}|undefined, revalidation: {headers: Record<string, string>, synchronous: boolean}|undefined}} An object containing keys:
+     * @returns {{response: HttpResponse|undefined, revalidation: {headers: Record<string, string>, synchronous: boolean}|undefined}} An object containing keys:
      *   - revalidation: { headers: Record<string, string>, synchronous: boolean } Set if you should send this to the origin server
-     *   - response: { headers: Record<string, string> } Set if you can respond to the client with these cached headers
+     *   - response: HttpResponse Set if you can respond to the client with these cached headers
      */
     evaluateRequest(req) {
         this._assertRequestHasHeaders(req);
 
-        // In all circumstances, a cache MUST NOT ignore the must-revalidate directive
-        if (this._rescc['must-revalidate']) {
+        // Response revalidation requirements take precedence over stale reuse.
+        if (
+            this._rescc['must-revalidate'] ||
+            this._rescc['no-cache'] ||
+            (this._isShared && this._rescc['proxy-revalidate'])
+        ) {
+            return this._evaluateRequestMissResult(req);
+        }
+
+        // Preserve maxAge()'s conservative policy for shared responses with cookies.
+        if (
+            this._isShared &&
+            this._resHeaders['set-cookie'] &&
+            !this._rescc.public &&
+            !this._rescc.immutable
+        ) {
             return this._evaluateRequestMissResult(req);
         }
 
@@ -425,19 +440,7 @@ module.exports = class CachePolicy {
         if (this.stale()) {
             // If a value is present, then the client is willing to accept a response that has
             // exceeded its freshness lifetime by no more than the specified number of seconds
-            // max-stale must not override response directives or shared-cache
-            // safeguards that require validation before reuse.
-            const responseRequiresRevalidation =
-                this._rescc['must-revalidate'] ||
-                this._rescc['no-cache'] ||
-                (this._isShared && (
-                    this._rescc['proxy-revalidate'] ||
-                    (this._resHeaders['set-cookie'] &&
-                        !this._rescc.public &&
-                        !this._rescc.immutable)
-                ));
-            const allowsStaleWithoutRevalidation = !responseRequiresRevalidation &&
-                'max-stale' in requestCC &&
+            const allowsStaleWithoutRevalidation = 'max-stale' in requestCC &&
                 (true === requestCC['max-stale'] || requestCC['max-stale'] > this.age() - this.maxAge());
 
             if (allowsStaleWithoutRevalidation) {
@@ -580,6 +583,14 @@ module.exports = class CachePolicy {
         headers.age = `${Math.round(age)}`;
         headers.date = new Date(this.now()).toUTCString();
         return headers;
+    }
+
+    /**
+     * Returns the status code of the cached response.
+     * @returns {number} The response status code.
+     */
+    status() {
+      return this._status;
     }
 
     /**
