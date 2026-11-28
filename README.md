@@ -100,6 +100,8 @@ If it returns `false`, then the response may not be matching at all (e.g. it's f
 
 Returns updated, filtered set of response headers to return to clients receiving the cached response. This function is necessary, because proxies MUST always remove hop-by-hop headers (such as `TE` and `Connection`) and update response's `Age` to avoid doubling cache time.
 
+For a response with a qualified `Cache-Control: no-cache="field1, field2"` directive, the named fields are omitted from cached responses. An unqualified `no-cache` directive still requires revalidation before reuse.
+
 ```js
 cachedResponse.headers = cachePolicy.responseHeaders();
 ```

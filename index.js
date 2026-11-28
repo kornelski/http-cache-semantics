@@ -129,7 +129,25 @@ function parseCacheControl(header) {
 
     // TODO: When there is more than one value present for a given directive (e.g., two Expires header fields, multiple Cache-Control: max-age directives),
     // the directive's value is considered invalid. Caches are encouraged to consider responses that have invalid freshness information to be stale
-    const parts = header.trim().split(/,/);
+    const parts = [];
+    let start = 0;
+    let quoted = false;
+    let escaped = false;
+    for (let i = 0; i < header.length; i++) {
+        const char = header[i];
+        if (escaped) {
+            escaped = false;
+        } else if (quoted && char === '\\') {
+            escaped = true;
+        } else if (char === '"') {
+            quoted = !quoted;
+        } else if (char === ',' && !quoted) {
+            parts.push(header.slice(start, i));
+            start = i + 1;
+        }
+    }
+    parts.push(header.slice(start));
+
     for (const part of parts) {
         const [k, v] = part.split(/=/, 2);
         cc[k.trim()] = v === undefined ? true : v.trim().replace(/^"|"$/g, '');
@@ -147,12 +165,26 @@ function formatCacheControl(cc) {
     let parts = [];
     for (const k in cc) {
         const v = cc[k];
-        parts.push(v === true ? k : k + '=' + v);
+        const formattedValue = k === 'no-cache' && typeof v === 'string'
+            ? `"${v}"`
+            : v;
+        parts.push(v === true ? k : k + '=' + formattedValue);
     }
     if (!parts.length) {
         return undefined;
     }
     return parts.join(', ');
+}
+
+function hasUnqualifiedNoCache(cacheControl) {
+    const value = cacheControl['no-cache'];
+    return value === true || (typeof value === 'string' && !value.trim());
+}
+
+function noCacheFields(cacheControl) {
+    const value = cacheControl['no-cache'];
+    if (typeof value !== 'string' || !value.trim()) return [];
+    return value.split(',').map(field => field.trim().toLowerCase()).filter(Boolean);
 }
 
 module.exports = class CachePolicy {
@@ -396,7 +428,7 @@ module.exports = class CachePolicy {
         this._assertRequestHasHeaders(req);
 
         // In all circumstances, a cache MUST NOT ignore the must-revalidate directive
-        if (this._rescc['must-revalidate']) {
+        if (this._rescc['must-revalidate'] || hasUnqualifiedNoCache(this._rescc)) {
             return this._evaluateRequestMissResult(req);
         }
 
@@ -553,6 +585,9 @@ module.exports = class CachePolicy {
      */
     responseHeaders() {
         const headers = this._copyWithoutHopByHopHeaders(this._resHeaders);
+        for (const name of noCacheFields(this._rescc)) {
+            delete headers[name];
+        }
         const age = this.age();
 
         // A cache SHOULD generate 113 warning if it heuristically chose a freshness
@@ -620,7 +655,7 @@ module.exports = class CachePolicy {
      * @returns {number} The max-age value in seconds.
      */
     maxAge() {
-        if (!this.storable() || this._rescc['no-cache']) {
+        if (!this.storable() || hasUnqualifiedNoCache(this._rescc)) {
             return 0;
         }
 
