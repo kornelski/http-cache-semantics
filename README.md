@@ -4,6 +4,8 @@ This library tells when responses can be reused from a cache, taking into accoun
 It also implements `stale-if-error` and `stale-while-revalidate` from [RFC 5861](https://tools.ietf.org/html/rfc5861).
 It's aware of many tricky details such as the `Vary` header, proxy revalidation, and authenticated responses.
 
+See [CHANGELOG.md](CHANGELOG.md) for notable changes by version.
+
 ## Basic Usage
 
 `CachePolicy` is a metadata object that is meant to be stored in the cache, and it will keep track of cacheability of the response.
